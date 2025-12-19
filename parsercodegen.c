@@ -147,19 +147,24 @@ const char *whileDoError = "Error: while must be followed by do";
 const char *conditionError= "Error: condition must contain comparison operator";
 const char *rparenthError = "Error: right parenthesis must follow left parenthesis";
 const char *arithmeticError = "Error: arithmetic equations must contain operands, parentheses, numbers, or symbols";
+const char *stmntCallError = "Error: call statement may only target procedures";
+const char *procdeclError = "Error: procedure declaration must be followed by a semicolon";
+const char *ifelseError = "Error: if statement must include else clause";
+const char *fielseError = "Error: else must be followed by fi";
 
 void program();
 void block();
 int const_declaration();
 int var_declaration();
+void proc_declaration();
 void statement();
 void condition();
 void expression();
 void term();
 void factor();
 
-void readTokens(const char *filename) {
-    FILE *txtTokens = fopen(filename, "r");
+void readTokens() {
+    FILE *txtTokens = fopen("tokens.txt", "r");
 
     tokenCount = 0;
     char buffer[128];
@@ -202,22 +207,51 @@ void instrADD(int op, int l, int m) {
 }
 
 int lookupSym(const char *name) {
-    //loops through symbol table 
-    for (int i = 0; i < symTableSize; i++) {
-        //compares names if they match...
-        if (strcmp(symTable[i].name, name) == 0) {
-            //initiate used mark
-            symTable[i].mark = 1;
-            //return symbol location
+    //Searches from newest symbol to oldest
+    for (int i = symTableSize - 1; i >= 0; i--) {
+        //if still active and name matches... return i
+        if (symTable[i].mark == 0 && strcmp(symTable[i].name, name) == 0) {
             return i;
         }
     }
+    //cannot find lookup
     return -1;
+}
+
+int addSymbol(int kind, const char *name, int val, int level, int addr) {
+    //check if sym was redecl...
+    for (int i = symTableSize - 1; i >= 0; i--) {
+        //once out of level...
+        if (symTable[i].level < level){
+            //get out
+            break;
+        }
+        //if active and match...
+        if (symTable[i].mark == 0 && strcmp(symTable[i].name, name) == 0) {
+            //redecl error
+            errorMsg(declSymError);
+        }
+    }
+    //symbol add setup
+    symbol sym;
+    sym.kind = kind;
+    strcpy(sym.name, name);
+    sym.val = val;
+    sym.level = level;
+    sym.addr = addr;
+    sym.mark = 0;
+
+    symTable[symTableSize] = sym;
+    //increment sym count
+    symTableSize++;
+
+    //return index
+    return symTableSize - 1;
 }
 
 void program() {
     //parses a block
-    block();
+    block(0);
     //if curr token is not a period
     if (tokens[cur].type != periodsym){
         //...expected period at the end of block...
@@ -227,30 +261,39 @@ void program() {
     instrADD(SYS, 0, 3);
 }
 
-void block() {
+void block(int lexLvl) {
+    //saves symbol count as block sym start
+    int symStart = symTableSize;
     //saves jump point
     int jmp_index = code_count;
     //writes jump assembly
     instrADD(JMP, 0, 0);
 
     //runs const declarations of block
-    const_declaration();
+    const_declaration(lexLvl);
     //runs var declarations of block and saves the number of variables
-    int numVars = var_declaration();
+    int numVars = var_declaration(lexLvl);
+    proc_declaration(lexLvl);
+
 
     //saves main code start
     int mainStart = code_count;
-    code[jmp_index].m = mainStart*3;  // Multiply by 3 per your addressing scheme
+    code[jmp_index].m = mainStart * 3;
 
     //INCs space for SL DL RET and all vars in block
     instrADD(INC, 0, 3 + numVars);
 
     //then parses statement
-    statement();
+    statement(lexLvl);
+    
+    //end of block... mark symbols as used.
+    for (int i = symStart; i < symTableSize; i++) {
+        symTable[i].mark = 1;
+    }
 }
 
 
-int const_declaration() {
+int const_declaration(int lexLvl) {
     //if a const...
     if (tokens[cur].type == constsym) {
         //while true (theres a comma)
@@ -266,32 +309,24 @@ int const_declaration() {
             char name[12];
             //copies from lexeme to name
             strcpy(name, tokens[cur].lexeme);
-            //if already in table
-            if (lookupSym(name) != -1){
-                //error already declared
-                errorMsg(declSymError);
-            }
-            //next token if no error
+            //next token
             cur++;
-            //if no equal sign
+            //if no equal sign...
             if (tokens[cur].type != eqsym){
                 //error consts must be assgn w/ equal
                 errorMsg(AssignEqualError);
             }
             //next token if no error
             cur++;
-            //if there is no number afterwards
+            //if there is no number afterwards...
             if (tokens[cur].type != numbersym){
                 //error pls assign integer
                 errorMsg(AssignIntError);
             }
-            //mark as constant empty name for now changes value to integer 0 lvl 0 adr 0 mark
-            symbol symInsert = {1, "", atoi(tokens[cur].lexeme), 0, 0, 0};
-            //adds name
-            strcpy(symInsert.name, name);
-            //inserts into symbol table
-            symTable[symTableSize++] = symInsert;
-            //next token
+            //add LIT value str to int
+            int val = atoi(tokens[cur].lexeme);
+            //add symbol const varnam lexLvl and addr
+            addSymbol(1, name, val, lexLvl, 0);
             cur++;
         } while (tokens[cur].type == commasym);
         //if no semicolon...
@@ -305,7 +340,7 @@ int const_declaration() {
     return 0;
 }
 
-int var_declaration() {
+int var_declaration(int lexLvl) {
     int count = 0;
     //if var symbol
     if (tokens[cur].type == varsym) {
@@ -317,18 +352,12 @@ int var_declaration() {
             if (tokens[cur].type != identsym){
                 errorMsg(keywordIDError);
             }
-            //if ID found...
-            if (lookupSym(tokens[cur].lexeme) != -1){
-                errorMsg(declSymError);
-            }
-            //inserts var
-            symbol symInsert = {2, "", 0, 0, 3 + count, 0};
-            strcpy(symInsert.name, tokens[cur].lexeme);
-            symTable[symTableSize++] = symInsert;
-            //increases varCount
-            count++;
-            //next token
+            //add var symbol update count...
+            char name[12];
+            strcpy(name, tokens[cur].lexeme);
+            addSymbol(2, name, 0, lexLvl, 3 + count);
             cur++;
+            count++;
         } while (tokens[cur].type == commasym);
 
         //if no semicolon...
@@ -342,8 +371,62 @@ int var_declaration() {
     return count;
 }
 
+void proc_declaration(int lexLvl) {
+    while (tokens[cur].type == procsym) {
+        //take procedure sym
+        cur++;
 
-void statement() {
+        //if not ID...
+        if (tokens[cur].type != identsym) {
+            errorMsg(keywordIDError);
+        }
+
+        //store proc name
+        char name[12];
+        strcpy(name, tokens[cur].lexeme);
+        cur++;
+
+        //if no semicolon symbol...
+        if (tokens[cur].type != semicolonsym) {
+            errorMsg(semicolonError);
+        }
+        //next token
+        cur++;
+
+        //insert proc symbol to table 
+        int addr = code_count;
+        addSymbol(3, name, 0, lexLvl, addr * 3);
+
+        //inner block lexLvl + 1
+        block(lexLvl + 1);
+
+        //end of proc block... add return opcode
+        instrADD(OPR, 0, RET);
+
+        //if no semicolon after block... 
+        if (tokens[cur].type != semicolonsym) {
+            errorMsg(procdeclError);
+        }
+        //get next token
+        cur++;
+    }
+}
+
+
+void statement(int lexLvl) {
+        //if the current token is not ID,call,begin,if,while,read, or write then empty statement...
+        if (!(tokens[cur].type == identsym ||
+        tokens[cur].type == callsym ||
+        tokens[cur].type == beginsym ||
+        tokens[cur].type == ifsym ||
+        tokens[cur].type == whilesym ||
+        tokens[cur].type == readsym ||
+        tokens[cur].type == writesym)) 
+        {
+        //return the empty stmnt
+        return;
+    }
+
     //points to current token
     Token *t = &tokens[cur];
     //If its an ID
@@ -368,9 +451,9 @@ void statement() {
         }
         //next token
         cur++;
-        expression();
+        expression(lexLvl);
         //store instruction
-        instrADD(STO, 0, symTable[tokenIndex].addr);
+        instrADD(STO, lexLvl - symTable[tokenIndex].level, symTable[tokenIndex].addr);
         //if semicolon symbol 
         if (tokens[cur].type == semicolonsym){
             //consume token
@@ -379,11 +462,35 @@ void statement() {
         return;
     }
 
+    else if (t->type == callsym){
+        cur++;
+        //if not ID...
+        if (tokens[cur].type != identsym) {
+            errorMsg(keywordIDError);
+        }
+        //get call index
+        int calIndex = lookupSym(tokens[cur].lexeme);
+        //undeclared error
+        if (calIndex == -1) {
+            errorMsg(undeclIDError);
+        }
+        //if not a proc in symtable...
+        if (symTable[calIndex].kind != 3) {
+            errorMsg(stmntCallError);
+        }
+        //add call w/ lex level-symtable level, and addr
+        instrADD(CAL, lexLvl - symTable[calIndex].level, symTable[calIndex].addr);
+        //get next token
+        cur++;
+        return;
+
+    }
+
     else if (t->type == beginsym) {
         //if begin sym get next token
         cur++;
         //after begin parses one statement
-        statement();
+        statement(lexLvl);
         //if isnt endsym & isnt periodsym(for ~(ENDSYM) syntax errors)
         while (tokens[cur].type != endsym && tokens[cur].type != periodsym) {
             //parses more statements seperated by semicolons
@@ -392,7 +499,7 @@ void statement() {
                 cur++;
             }
             //statement
-            statement();
+            statement(lexLvl);
         }
         //if token isnt endsym
         if (tokens[cur].type != endsym) {
@@ -409,7 +516,7 @@ void statement() {
         //get next token
         cur++;
         //run condition
-        condition();
+        condition(lexLvl);
         //then store curr index in jpc point
         int jpcIndex = code_count;
         //start JPC assenbly code
@@ -422,15 +529,32 @@ void statement() {
         //get next token
         cur++;
         //run statement 
-        statement();
-        //JPC M is codecount * 3
-        code[jpcIndex].m = code_count*3;
-        //if token is fisym
-        if (tokens[cur].type == fisym){
-         //get next token
-            cur++;
-        return;
+        statement(lexLvl);
+
+        //jmp point for else stmnt
+        int jmpIndex = code_count;
+        instrADD(JMP, 0, 0);
+
+        //JPC M is codecount
+        code[jpcIndex].m = code_count * 3;
+
+        //if else not found...
+        if (tokens[cur].type != elsesym){
+            errorMsg(ifelseError);
         }
+        //get next token run statement
+        cur++;
+        statement(lexLvl);
+
+        //if token is not fisym
+        if (tokens[cur].type != fisym){
+            errorMsg(fielseError);
+        }
+        //next token
+        cur++;
+        //JMP to end
+        code[jmpIndex].m = code_count * 3;
+        return;
     }
     //if whilesym
     else if (t->type == whilesym) {
@@ -439,7 +563,7 @@ void statement() {
         //store loop start point
         int loop_index = code_count;
         //does condition
-        condition();
+        condition(lexLvl);
         //if no dosym
         if (tokens[cur].type != dosym){
             //Error msg while must follow do
@@ -452,11 +576,11 @@ void statement() {
         //starts jpc
         instrADD(JPC, 0, 0);
         //reads statement
-        statement();
+        statement(lexLvl);
         //JMP for back to loop start to test condition
         instrADD(JMP, 0, loop_index * 3);
         //jump past loop 
-        code[jpcIndex].m = code_count*3;
+        code[jpcIndex].m = code_count * 3;
         return;
     }
     //if a readsym...
@@ -485,7 +609,7 @@ void statement() {
         //add read instrct
         instrADD(SYS, 0, 2);
         //adds store instrct
-        instrADD(STO, 0, symTable[readIndex].addr);
+        instrADD(STO, lexLvl - symTable[readIndex].level, symTable[readIndex].addr);
         //if cur token is semicolon
         if (tokens[cur].type == semicolonsym){
             //get next token
@@ -493,12 +617,12 @@ void statement() {
         }
         return;
     }
-    //if writesym
+    //if writesym...
     else if (t->type == writesym) {
         //get next token
         cur++;
         //runs expression
-        expression();
+        expression(lexLvl);
         //adds write instrct
         instrADD(SYS, 0, 1);
         //if curr token is semicolon
@@ -508,29 +632,31 @@ void statement() {
         } 
         return;
     }
+
 }
 
-void condition() {
+void condition(int lexLvl) {
     //if even symbol
     if (tokens[cur].type == evensym) {
         //get next token
         cur++;
-        expression();
+        expression(lexLvl);
         //adds EVEN instrct
         instrADD(OPR, 0, EVEN);
-    } else {
+    } 
+    else {
         //runs expression
-        expression();
+        expression(lexLvl);
         //store operator
         int operator = tokens[cur].type;
-        //none of the operators found
+        //none of the operators found...
         if (!(operator == eqsym || operator == neqsym || operator == lessym || operator == leqsym || operator == gtrsym || operator == geqsym)){
-                //errorm must be a operator
-                errorMsg(conditionError);
-            }
+            //error must be a operator
+            errorMsg(conditionError);
+        }
         //get next token
         cur++;
-        expression();
+        expression(lexLvl);
         if (operator == eqsym){
             //if eqsym add instrct
             instrADD(OPR, 0, EQL);
@@ -559,7 +685,7 @@ void condition() {
     }
 }
 
-void expression() {;
+void expression(int lexLvl) {;
     //if minus sym get next token
     if (tokens[cur].type == minussym) {
         cur++;
@@ -569,7 +695,7 @@ void expression() {;
         cur++;
     }
     //runs term
-    term();
+    term(lexLvl);
     //while current token is plus/minussym
     while (tokens[cur].type == plussym || tokens[cur].type == minussym) {
         //stores operator
@@ -577,7 +703,7 @@ void expression() {;
         //gets next token
         cur++;
         //does term
-        term();
+        term(lexLvl);
         //if its a plussym
         if (operator == plussym){
             //add instruction
@@ -590,9 +716,9 @@ void expression() {;
     }
 }
 
-void term() {
+void term(int lexLvl) {
     //factor
-    factor();
+    factor(lexLvl);
     //while multiply or divide sym
     while (tokens[cur].type == multsym || tokens[cur].type == slashsym) {
         //store operator
@@ -600,7 +726,7 @@ void term() {
         //get next token
         cur++;
         //runs factor
-        factor();
+        factor(lexLvl);
         //if multiply
         if (operator == multsym) {
             //mult instrct
@@ -612,7 +738,7 @@ void term() {
     }
 }
 
-void factor() {
+void factor(int lexLvl) {
     //if ID sym
     if (tokens[cur].type == identsym) {
         //lookup symbol
@@ -629,7 +755,7 @@ void factor() {
         }
         else {
             //else its var add to instrct
-            instrADD(LOD, 0, symTable[idIndex].addr);
+            instrADD(LOD, lexLvl - symTable[idIndex].level, symTable[idIndex].addr);
         }
         //get next token
         cur++;
@@ -647,7 +773,7 @@ void factor() {
         //get next token
         cur++;
         //run expression
-        expression();
+        expression(lexLvl);
         //if symbol not right parenthesis
         if (tokens[cur].type != rparentsym) {
             //error right must follow left 
@@ -733,7 +859,7 @@ int main() {
     FILE *input = fopen("tokens.txt", "r");
 
     //read tokens
-    readTokens("tokens.txt");
+    readTokens();
     //closes after readTokens
     fclose(input);
     //loop through token list

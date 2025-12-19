@@ -1,14 +1,31 @@
 # Pseudo-Compiler
 
-A collection of systems software assignments that together implement a full PL/0 compiler: lexical analysis, parsing/code generation, and execution on a PM/0 virtual machine.
+Implements a complete PL/0 compiler in C including:
+- A lexical analyzer
+- A recursive-descent parser and code generator
+- A stack-based PM/0 virtual machine
 
-- lex.c is used to tokenize a given set of PL/0 code (does not act on errors).
-- parsercodegen.c takes in the tokenize PL/0 code and converts to P-machine code.
-- vm.c is used to run the produced P-machine code and construct a stack based architecture.
+## Files
+- `lex.c` — used to tokenize a given set of PL/0 code (does not act on errors) results produced in tokens.txt.
+- `parsercodegen.c` — The token parser and code generator that takes in the tokenize PL/0 code and converts to P-machine code results produced in elf.txt. 
+- `vm.c` — Virtual machine used to run the produced P-machine code and construct a stack based architecture.
 
-## TODO
-- Rework I/O structure to eliminate assignment-specific intermediate files (tokens.txt, elf.txt) and use data flow between files.
-- Add full nested procedure support in `parsercodegen.c` including:
-  - multi-level lexical scoping
-  - correct static link (SL) resolution
-  - proper symbol table level tracking
+
+## Run
+- gcc -O2 -std=c11 -o lex lex.c
+- gcc -O2 -std=c11 -o parser parsercodegen.c 
+- gcc -O2 -std=c11 -o vm vm.c
+
+Once compiled run each individually:
+- ./lex input.txt
+- ./parser
+- ./vm elf.txt
+
+Or can be ran through makefile
+- make
+- make run
+- To reset: make clean
+
+
+## Environment
+This project was developed and tested on Linux using GCC.

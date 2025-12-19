@@ -172,6 +172,12 @@ int main(int argc, char *argv[]) {
                         printf("%-3s %5d %7d   ", "GEQ", IR_L, IR_M);
                         printTrace(PC, BP, SP, PAS, InitialBP);
                         break;
+                    case 11: //return 1 if top of stack is even else 0
+                        PAS[SP + 1] = (PAS[SP] % 2 == 0);
+                        SP = SP + 1;
+                        printf("%-3s %5d %7d   ", "EVEN", IR_L, IR_M);
+                        printTrace(PC, BP, SP, PAS, InitialBP);
+                        break;
                 }
                 break;
 
